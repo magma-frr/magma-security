@@ -101,6 +101,7 @@ const KIND = {
   link: { label: 'Link check', icon: 'link' },
   message: { label: 'Message check', icon: 'message' },
   device: { label: 'Device audit', icon: 'device' },
+  checkup: { label: 'Phone checkup', icon: 'shield-check' },
 };
 function kindMeta(kind) { return KIND[kind] || { label: 'Check', icon: 'shield' }; }
 
@@ -199,6 +200,7 @@ const state = {
   blocklist: new Set(loadBlocklist()),
   onboarded: [true, 1, '1', 'true'].includes(store.get(KEYS.onboarded, false)),
   obIndex: 0,
+  checkupStep: 0,
   scanning: false,
   cancelScan: false,
   scanResults: [],
@@ -997,7 +999,7 @@ function reportMarkdown(report) {
   lines.push(`**Safety score:** ${safetyScore(report)}/100  `);
   lines.push(`**Findings:** ${(report.findings || []).length}  `);
   if (report.kind === 'files') lines.push(`**Files checked:** ${report.filesChecked}  `);
-  lines.push(`**Duration:** ${fmtDuration(report.duration)}  `);
+  if (report.duration > 0) lines.push(`**Duration:** ${fmtDuration(report.duration)}  `);
   if (report.cancelled) lines.push('**Status:** Cancelled early  ');
   lines.push('');
   lines.push('## Findings');
@@ -1202,6 +1204,7 @@ function openReportSheet(report) {
     `<span>${(report.findings || []).length} finding${(report.findings || []).length === 1 ? '' : 's'}</span>`,
   ];
   if (report.kind === 'files') chips.push(`<span>${report.filesChecked} file${report.filesChecked === 1 ? '' : 's'} checked</span>`);
+  if (report.kind === 'checkup') chips.push('<span>Guided checkup</span>');
   if (report.duration) chips.push(`<span>${fmtDuration(report.duration)}</span>`);
   if (report.cancelled) chips.push('<span>Cancelled early</span>');
   openSheet(`<div class="sheet-head">
@@ -1217,7 +1220,7 @@ function openReportSheet(report) {
       <div class="result-copy">
         <h3>${esc(reportHeadline(report))}</h3>
         <span class="result-host">${esc(meta.label)} · ${threatCount(report)} serious</span>
-        <span class="saved-chip">Stored locally on this device</span>
+        <span class="saved-chip${report.savedToHistory === false ? ' off' : ''}">${report.savedToHistory === false ? 'Not saved · auto-save is off' : 'Stored locally on this device'}</span>
       </div>
     </div>
     <div class="summary-chips">${chips.join('')}</div>
@@ -1246,7 +1249,7 @@ function openHistorySheet() {
     </div>
     ${shown.length
       ? `<div class="list-card">${shown.map(activityItemHTML).join('')}</div>`
-      : `<div class="empty-state">${icon('history')}No reports yet. Run a link, message, file or device check first.</div>`}
+      : `<div class="empty-state">${icon('history')}No reports yet. Run a link, message, file or phone check first.</div>`}
     ${reports.length > shown.length ? `<p class="fineprint" style="margin-top:10px">Showing the latest ${shown.length} of ${reports.length} reports.</p>` : ''}
     <div class="result-actions">
       <button class="btn btn-secondary" data-sheet-action="export-md">${icon('download')}Markdown</button>
@@ -1304,6 +1307,9 @@ const els = {
   hardeningList: $('#hardeningList'),
   hardeningCount: $('#hardeningCount'),
   runDeviceAudit: $('#runDeviceAudit'),
+  checkupProgressBar: $('#checkupProgressBar'),
+  checkupProgressText: $('#checkupProgressText'),
+  checkupCount: $('#checkupCount'),
 
   historyStats: $('#historyStats'),
   blocklistCount: $('#blocklistCount'),
@@ -1427,7 +1433,7 @@ function heroHTML() {
       </div>
       <div class="hero-actions">
         <button class="btn btn-primary" data-quick="link">${icon('link')}Check a link</button>
-        <button class="btn btn-secondary" data-quick="device">${icon('device')}Device audit</button>
+        <button class="btn btn-secondary" data-quick="checkup">${icon('shield-check')}Phone checkup</button>
       </div>
     </div>`;
   }
@@ -1455,7 +1461,7 @@ function heroHTML() {
     </div>
     <div class="hero-actions">
       <button class="btn btn-primary" data-quick="link">${icon('search')}New check</button>
-      <button class="btn btn-secondary" data-quick="device">${icon('shield-check')}Audit device</button>
+      <button class="btn btn-secondary" data-quick="checkup">${icon('shield-check')}Phone checkup</button>
     </div>
   </div>`;
 }
@@ -1859,6 +1865,142 @@ const HARDENING = [
   },
 ];
 
+/* Guided phone checkup. iPhones do not allow full antivirus scans, so this
+   covers only what a phone owner can actually verify. */
+const CHECKUP_GROUPS = [
+  {
+    id: 'system',
+    title: 'System integrity',
+    intro: 'Updates, jailbreak, profiles and the lock that protects everything else.',
+    keys: ['updates', 'jailbreak', 'profiles', 'passcode', 'stolen', 'findmy'],
+  },
+  {
+    id: 'apps',
+    title: 'Apps & Safari',
+    intro: 'Sideloaded apps and browser add-ons are the usual hiding places.',
+    keys: ['appstore', 'extensions', 'notifications', 'appreview'],
+  },
+  {
+    id: 'network',
+    title: 'Network & accounts',
+    intro: 'VPNs, DNS changes and calendar spam can redirect or pressure you.',
+    keys: ['vpn', 'calendar', 'appleaccount'],
+  },
+  {
+    id: 'files',
+    title: 'Files & data',
+    intro: 'Downloads are the main way documents carry active content.',
+    keys: ['downloads'],
+  },
+];
+
+const CHECKUP_EXTRA = [
+  {
+    key: 'jailbreak',
+    title: 'No jailbreak',
+    detail: 'If you did not deliberately jailbreak this iPhone, you are fine. A jailbroken phone loses Apple’s security protections — restore it from a clean backup.',
+    icon: 'lock',
+    critical: true,
+  },
+  {
+    key: 'appstore',
+    title: 'Apps only from the App Store',
+    detail: 'Open Settings → General → iPhone Storage and look for apps you do not recognise. Delete sideloaded, enterprise-signed or unknown apps you do not use.',
+    icon: 'folder',
+    critical: true,
+  },
+  {
+    key: 'extensions',
+    title: 'Safari extensions reviewed',
+    detail: 'Settings → Safari → Extensions (iOS 18+: Settings → Apps → Safari). Remove anything you do not recognise — extensions can read the pages you visit.',
+    icon: 'globe',
+    critical: false,
+  },
+  {
+    key: 'notifications',
+    title: 'Website notifications reviewed',
+    detail: 'Settings → Notifications. Turn off notifications from websites you do not trust. Fake “virus” alerts often arrive this way.',
+    icon: 'message',
+    critical: false,
+  },
+  {
+    key: 'appreview',
+    title: 'App list reviewed',
+    detail: 'Scan Settings → General → iPhone Storage and your Home Screen for apps you did not install. If something looks wrong, delete it and change your Apple Account password.',
+    icon: 'device',
+    critical: true,
+  },
+  {
+    key: 'vpn',
+    title: 'No unknown VPN or DNS',
+    detail: 'Settings → General → VPN & Device Management, and Wi-Fi → your network → Configure DNS. Remove servers you did not set up yourself.',
+    icon: 'shield',
+    critical: true,
+  },
+  {
+    key: 'calendar',
+    title: 'Calendar subscriptions reviewed',
+    detail: 'Settings → Calendar → Accounts (iOS 18+: Settings → Apps → Calendar). Remove subscriptions you did not add — spam calendars often push scam links.',
+    icon: 'clock',
+    critical: false,
+  },
+  {
+    key: 'appleaccount',
+    title: 'Apple Account devices reviewed',
+    detail: 'Settings → Apple Account → scroll to the device list. Remove devices you no longer use and review signed-in sessions.',
+    icon: 'globe',
+    critical: false,
+  },
+  {
+    key: 'downloads',
+    title: 'Downloads & files checked',
+    detail: 'Open Files → Downloads. Delete unknown files and scan the rest with Magma’s file checker before opening them.',
+    icon: 'download',
+    critical: false,
+  },
+];
+
+const CHECKUP_ITEM_MAP = new Map([...HARDENING, ...CHECKUP_EXTRA].map((item) => [item.key, item]));
+
+function checkupItems() {
+  return CHECKUP_GROUPS.flatMap((group) => group.keys
+    .map((key) => CHECKUP_ITEM_MAP.get(key))
+    .filter(Boolean)
+    .map((item) => ({ ...item, section: group.id })));
+}
+function checkupGroupOf(key) {
+  return CHECKUP_GROUPS.find((group) => group.keys.includes(key)) || null;
+}
+function checkupConfirmedCount() {
+  return checkupItems().filter((item) => state.hardening[item.key]).length;
+}
+function checkupScore() {
+  const auto = computeDeviceChecks();
+  const autoPoints = auto.reduce((sum, check) => sum + (check.state === 'pass' ? 1 : check.state === 'manual' ? 0.5 : 0), 0);
+  const items = checkupItems();
+  const manualTotal = items.reduce((sum, item) => sum + (item.critical ? 3 : 2), 0);
+  const manualPoints = items.reduce((sum, item) => sum + (state.hardening[item.key] ? (item.critical ? 3 : 2) : 0), 0);
+  const total = auto.length + manualTotal;
+  return total ? clamp(Math.round(((autoPoints + manualPoints) / total) * 100), 0, 100) : 0;
+}
+function checkupProgressHTML() {
+  const items = checkupItems();
+  const done = checkupConfirmedCount();
+  const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+  return `<div class="checkup-progress" data-checkup-progress><span style="width:${pct}%"></span></div>
+    <div class="checkup-progress-meta"><span data-checkup-done>${done} of ${items.length} confirmed</span><span data-checkup-pct>${pct}%</span></div>`;
+}
+function updateCheckupProgress() {
+  const items = checkupItems();
+  const done = checkupConfirmedCount();
+  const pct = items.length ? Math.round((done / items.length) * 100) : 0;
+  $$('[data-checkup-progress] > span').forEach((bar) => { bar.style.width = pct + '%'; });
+  $$('[data-checkup-done]').forEach((label) => { label.textContent = `${done} of ${items.length} confirmed`; });
+  $$('[data-checkup-pct]').forEach((label) => { label.textContent = pct + '%'; });
+  if (els.checkupProgressBar) els.checkupProgressBar.style.width = pct + '%';
+  if (els.checkupProgressText) els.checkupProgressText.textContent = `${done} of ${items.length} confirmed`;
+}
+
 function storageWorks() {
   try {
     const key = 'magma.storage.test';
@@ -1955,7 +2097,7 @@ function renderDevice() {
         <span class="hero-datum">BROWSER + MANUAL CHECKS</span>
         <strong>${passed}/${checks.length} live checks passing</strong>
         <span class="hero-note">${manualDone}/${HARDENING.length} hardening steps confirmed</span>
-        <p>Websites cannot read your passcode, Face ID, jailbreak status or profiles. Confirm those yourself below.</p>
+        <p>Websites cannot read your passcode, Face ID, jailbreak status or profiles. Use the guided checkup to verify them yourself.</p>
       </div>
     </div>
   </div>`;
@@ -1980,6 +2122,8 @@ function renderDevice() {
       </span>
     </label>`).join('');
   }
+
+  updateCheckupProgress();
 }
 
 function runDeviceAudit() {
@@ -2019,6 +2163,151 @@ function runDeviceAudit() {
   haptic(score >= 70 ? 'success' : 'warning');
   toast(saved ? 'Device audit saved' : 'Device audit complete', 'success');
   openReportSheet(report);
+}
+
+/* ---------------- guided phone checkup ---------------- */
+function openCheckup() {
+  state.checkupStep = 0;
+  renderCheckupSheet();
+}
+
+function checkupStepMeta() {
+  if (state.checkupStep <= 0) {
+    return { label: 'START', title: 'Check the whole phone', sub: 'Guided, honest, and limited by iOS on purpose.' };
+  }
+  if (state.checkupStep >= 5) {
+    return { label: 'STEP 5 OF 5', title: 'Review & save', sub: 'Confirm what is true before you save the report.' };
+  }
+  const group = CHECKUP_GROUPS[state.checkupStep - 1];
+  return { label: `STEP ${state.checkupStep} OF 5`, title: group.title, sub: group.intro };
+}
+
+function checkupAutoRowsHTML(auto) {
+  return `<div class="check-list checkup-auto-list">${auto.map((check) => `<div class="check-item">
+    <span class="check-icon ${check.state}">${icon(check.icon)}</span>
+    <span class="check-copy">
+      <strong>${esc(check.title)}</strong>
+      <p>${esc(check.detail)}</p>
+    </span>
+    <span class="check-state ${check.state}">${check.state === 'pass' ? 'Pass' : check.state === 'fail' ? 'Fail' : 'Manual'}</span>
+  </div>`).join('')}</div>`;
+}
+
+function checkupGroupRowsHTML(group) {
+  return group.keys.map((key) => CHECKUP_ITEM_MAP.get(key)).filter(Boolean).map((item) => `<label class="hardening-row checkup-row">
+    <input type="checkbox" data-hardening="${esc(item.key)}" ${state.hardening[item.key] ? 'checked' : ''}>
+    <span class="check-box">${icon('check')}</span>
+    <span class="hardening-copy">
+      <strong>${esc(item.title)}${item.critical ? '<span class="checkup-priority">Priority</span>' : ''}</strong>
+      <span>${esc(item.detail)}</span>
+    </span>
+  </label>`).join('');
+}
+
+function renderCheckupSheet() {
+  state.checkupStep = clamp(Number(state.checkupStep) || 0, 0, 5);
+  const meta = checkupStepMeta();
+  const auto = computeDeviceChecks();
+  const autoPass = auto.filter((check) => check.state === 'pass').length;
+  let body = '';
+
+  if (state.checkupStep === 0) {
+    body = `<div class="checkup-intro">
+      <span class="checkup-orb">${icon('shield-check')}</span>
+      <h3>No fake full scan.</h3>
+      <p>iPhone sandboxes every app, so no website can read your whole phone or other apps. This checkup covers the warning signs you can actually verify. It takes about three minutes.</p>
+    </div>
+    ${checkupProgressHTML()}
+    <div class="checkup-subhead"><h4>Browser integrity</h4><span>${autoPass}/${auto.length} passing</span></div>
+    ${checkupAutoRowsHTML(auto)}
+    <div class="checkup-disclaimer"><b>What this cannot see:</b> iOS does not expose system files, other apps’ data, passcode, Face ID, jailbreak status or installed profiles to a browser. Anyone promising a full iPhone virus scan is guessing or lying.</div>
+    <div class="sheet-actions">
+      <button class="btn btn-primary btn-block" data-checkup-step="1">${icon('shield-check')}Start guided checks</button>
+      <button class="btn btn-secondary btn-block" data-checkup-action="scan-files">${icon('folder')}Scan a file instead</button>
+    </div>`;
+  } else if (state.checkupStep < 5) {
+    const group = CHECKUP_GROUPS[state.checkupStep - 1];
+    body = `${checkupProgressHTML()}
+      <div class="checkup-list">${checkupGroupRowsHTML(group)}</div>
+      ${state.checkupStep === 4 ? `<button class="btn btn-secondary btn-block" data-checkup-action="scan-files">${icon('folder')}Scan files now</button>` : ''}
+      <div class="btn-row sheet-nav">
+        <button class="btn btn-secondary" data-checkup-step="${state.checkupStep - 1}">Back</button>
+        <button class="btn btn-primary" data-checkup-step="${state.checkupStep + 1}">${state.checkupStep === 4 ? 'Review' : 'Next'}</button>
+      </div>`;
+  } else {
+    const items = checkupItems();
+    const done = checkupConfirmedCount();
+    const score = checkupScore();
+    const criticalOpen = items.filter((item) => item.critical && !state.hardening[item.key]);
+    const tone = score >= 80 ? 'safe' : score >= 50 ? 'warning' : 'danger';
+    body = `<div class="checkup-review">
+      ${ringHTML(score, 112, 'Checkup')}
+      <div class="checkup-review-copy">
+        <div class="checkup-review-top"><h3>${done}/${items.length} confirmed</h3>${pillHTML(tone, score >= 80 ? 'Strong' : score >= 50 ? 'Partial' : 'Weak')}</div>
+        <p>${criticalOpen.length ? `${criticalOpen.length} priority item${criticalOpen.length === 1 ? '' : 's'} still open.` : 'Every priority item is confirmed.'}</p>
+        <div class="summary-chips"><span>${autoPass}/${auto.length} browser checks</span><span>${score}/100 score</span></div>
+      </div>
+    </div>
+    ${criticalOpen.length ? `<div class="checkup-open"><strong>Still open</strong><ul>${criticalOpen.map((item) => `<li>${esc(item.title)}</li>`).join('')}</ul></div>` : ''}
+    <div class="checkup-disclaimer"><b>Remember:</b> a completed checklist does not prove the phone is malware-free, because iOS does not allow that proof. If you suspect infection, update iOS, remove unknown profiles and apps, then restore from a clean backup.</div>
+    <div class="sheet-actions">
+      <button class="btn btn-primary btn-block" data-checkup-action="save">${icon('shield-check')}Save checkup report</button>
+      <button class="btn btn-secondary btn-block" data-checkup-step="4">Back to checks</button>
+    </div>`;
+  }
+
+  openSheet(`<div class="sheet-head">
+      <div><span class="eyebrow">PHONE CHECKUP · ${esc(meta.label)}</span><h2 class="sheet-title">${esc(meta.title)}</h2>
+      <span class="sheet-date">${esc(meta.sub)}</span></div>
+      ${sheetCloseButton()}
+    </div>
+    ${body}`);
+}
+
+function buildCheckupReport() {
+  const auto = computeDeviceChecks();
+  const findings = auto.map((check) => ({
+    title: check.title,
+    detail: check.detail,
+    severity: check.state === 'pass' ? 'safe' : check.state === 'fail' ? 'warning' : 'info',
+    category: 'Browser',
+  }));
+  checkupItems().forEach((item) => {
+    const done = !!state.hardening[item.key];
+    const group = checkupGroupOf(item.key);
+    findings.push({
+      title: (done ? 'Confirmed: ' : item.critical ? 'Priority open: ' : 'Not confirmed: ') + item.title,
+      detail: item.detail,
+      severity: done ? 'safe' : item.critical ? 'warning' : 'info',
+      category: group ? group.title : 'Phone',
+    });
+  });
+  findings.push({
+    title: 'Guided checkup, not a system scan',
+    detail: 'iOS sandboxes every app. No website or third-party app can scan the whole phone or other apps for malware. This report reflects the checks you confirmed, not a virus scan result. If you suspect infection, update iOS, remove unknown profiles and apps, then restore from a clean backup.',
+    severity: 'info',
+    category: 'Limits',
+  });
+  const score = checkupScore();
+  return makeReport({ kind: 'checkup', title: 'Phone checkup', findings, riskScore: 100 - score, duration: 0 });
+}
+
+function saveCheckupReport() {
+  const report = buildCheckupReport();
+  const saved = saveReport(report);
+  report.savedToHistory = saved;
+  haptic(checkupScore() >= 75 ? 'success' : 'warning');
+  toast(saved ? 'Phone checkup saved' : 'Phone checkup complete — auto-save is off', saved ? 'success' : 'warning');
+  openReportSheet(report);
+}
+
+function handleCheckupAction(action) {
+  if (action === 'save') { saveCheckupReport(); return; }
+  if (action === 'scan-files') {
+    closeSheet();
+    navigate('scan');
+    if (els.fileInput) els.fileInput.click();
+  }
 }
 
 /* ---------------- settings ---------------- */
@@ -2702,12 +2991,17 @@ function handleQuick(quick) {
     return;
   }
   if (quick === 'device') navigate('device');
+  if (quick === 'checkup') {
+    navigate('device');
+    openCheckup();
+  }
 }
 
 /* ---------------- delegated actions ---------------- */
 function handleAction(action) {
   switch (action) {
     case 'open-history': openHistorySheet(); break;
+    case 'open-checkup': openCheckup(); break;
     case 'new-scan':
       resetScanUi();
       state.lastScanReport = null;
@@ -2801,6 +3095,15 @@ function handleDocumentClick(event) {
   if (historyReport) { openReportById(historyReport.dataset.reportOpen); return; }
   const embedded = target.closest('[data-embedded-link]');
   if (embedded) { analyzeEmbeddedLink(Number(embedded.dataset.embeddedLink)); return; }
+  const checkupStep = target.closest('[data-checkup-step]');
+  if (checkupStep) {
+    event.preventDefault();
+    state.checkupStep = clamp(Number(checkupStep.dataset.checkupStep) || 0, 0, 5);
+    renderCheckupSheet();
+    return;
+  }
+  const checkupAction = target.closest('[data-checkup-action]');
+  if (checkupAction) { event.preventDefault(); handleCheckupAction(checkupAction.dataset.checkupAction); return; }
   const action = target.closest('[data-action]');
   if (action && action.dataset.action) { event.preventDefault(); handleAction(action.dataset.action); return; }
   const sheetAction = target.closest('[data-sheet-action]');
@@ -2933,6 +3236,17 @@ function bindEvents() {
       persistHardening();
       haptic(input.checked ? 'success' : 'light');
       renderDevice();
+    });
+  }
+  if (els.sheetContent) {
+    els.sheetContent.addEventListener('change', (event) => {
+      const input = event.target.closest('input[data-hardening]');
+      if (!input) return;
+      state.hardening[input.dataset.hardening] = input.checked;
+      persistHardening();
+      haptic(input.checked ? 'success' : 'light');
+      updateCheckupProgress();
+      if (state.view === 'device') renderDevice();
     });
   }
 
@@ -3132,6 +3446,7 @@ function init() {
   resetPasswordVisibility();
   renderHome();
   renderSettings();
+  updateCheckupProgress();
   updateInstallUi();
   bindEvents();
   registerServiceWorker();

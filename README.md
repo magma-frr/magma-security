@@ -12,6 +12,7 @@ Offline security toolkit for iPhone that runs in Safari. No App Store, no Apple 
 - **Message checker** — urgency, OTP/PIN requests, money and crypto demands, prize bait, job scams, threats and impersonation wording. Embedded links are analyzed too.
 - **File scanner** — double extensions, executable headers, macro documents, PDF JavaScript/launch actions, script patterns, high-entropy binaries and local SHA-256 blocklist matching. Files stay in the browser.
 - **Device audit** — browser-verifiable checks plus an 8-step iPhone hardening checklist that feeds a weighted protection score.
+- **Phone checkup** — a guided 14-check walkthrough covering updates, jailbreak, configuration profiles, sideloaded apps, Safari extensions, VPN/DNS, calendar spam, unknown apps, Apple Account devices and downloads. Saves a local report with a completion score. It is honest about iOS limits — no fake “full virus scan”.
 - **Local history** — up to 300 reports, Markdown/JSON export, delete individual reports or erase everything.
 - **Privacy** — no account, no server, no analytics and no network calls from any analysis engine. Reports live in this browser's local storage only.
 
@@ -66,7 +67,9 @@ Then in the repository: **Settings → Pages → Build and deployment → Deploy
 
 ## Browser limitations (important)
 
-A website cannot read the device passcode, Face ID enrollment, jailbreak status, configuration profiles, VPN state or screen capture. Those items are presented as **manual** checklist steps. The device score is a browser-limited estimate, not a native audit.
+A website cannot read the device passcode, Face ID enrollment, jailbreak status, configuration profiles, VPN state or screen capture. Those items are presented as **manual** checklist steps in the Phone Checkup. The score is a browser-limited estimate, not a native audit.
+
+More importantly: **no iPhone app can perform a true full-system virus scan.** iOS sandboxes every app, so no app can read other apps' data or the whole filesystem. Any product claiming “full iPhone virus scan” is misleading. The Phone Checkup verifies the warning signs a phone owner can actually inspect.
 
 Also:
 

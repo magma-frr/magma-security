@@ -94,10 +94,10 @@
               <span class="quick-title">Check message</span>
               <span class="quick-sub">Scam wording</span>
             </button>
-            <button class="quick-tile" data-quick="device">
-              <span class="quick-icon"><svg class="ic"><use href="#i-device"></use></svg></span>
-              <span class="quick-title">Device audit</span>
-              <span class="quick-sub">Harden your iPhone</span>
+            <button class="quick-tile" data-quick="checkup">
+              <span class="quick-icon"><svg class="ic"><use href="#i-shield-check"></use></svg></span>
+              <span class="quick-title">Phone checkup</span>
+              <span class="quick-sub">Guided 14-point scan</span>
             </button>
           </div>
         </section>
@@ -338,10 +338,30 @@
         <header class="screen-head">
           <span class="eyebrow"><svg class="ic tiny"><use href="#i-device"></use></svg> DEVICE</span>
           <h1>Know your<br>weak spot.</h1>
-          <p>A weighted audit of what a browser can verify, plus the iPhone hardening steps only you can confirm.</p>
+          <p>A browser-limited audit plus a guided phone checkup. iOS does not allow full antivirus scans — these are the checks that actually work.</p>
         </header>
 
         <div id="deviceHero"></div>
+
+        <section class="checkup-card" aria-labelledby="checkupTitle">
+          <div class="checkup-card-top">
+            <span class="checkup-mark"><svg class="ic"><use href="#i-shield-check"></use></svg></span>
+            <div>
+              <span class="eyebrow">PHONE CHECKUP</span>
+              <h2 id="checkupTitle">Check the whole phone.</h2>
+              <p>14 guided checks the iPhone actually allows — updates, profiles, jailbreak, sideloaded apps and files. No fake antivirus scan.</p>
+            </div>
+          </div>
+          <div class="checkup-progress" data-checkup-progress><span id="checkupProgressBar" style="width:0%"></span></div>
+          <div class="checkup-progress-meta">
+            <span id="checkupProgressText">0 of 14 confirmed</span>
+            <span>Guided · local only</span>
+          </div>
+          <button class="btn btn-primary btn-block" data-action="open-checkup" id="openCheckup">
+            <svg class="ic"><use href="#i-shield-check"></use></svg>
+            Start phone checkup
+          </button>
+        </section>
 
         <section class="section">
           <div class="section-head">
@@ -364,12 +384,12 @@
 
         <div class="device-note">
           <svg class="ic"><use href="#i-info"></use></svg>
-          <p>iOS does not expose passcode, Face ID, jailbreak or configuration-profile data to websites. Those rows are marked <b>Manual</b> — verify them yourself in Settings. For native-level checks, use the Magma iOS app.</p>
+          <p>iOS does not expose passcode, Face ID, jailbreak or configuration-profile data to websites. Those rows are marked <b>Manual</b> — verify them yourself in Settings. No iPhone app can perform a true full-system virus scan; treat any app that claims one with suspicion.</p>
         </div>
 
-        <button class="btn btn-primary btn-block" id="runDeviceAudit">
+        <button class="btn btn-secondary btn-block" id="runDeviceAudit">
           <svg class="ic"><use href="#i-shield-check"></use></svg>
-          Run audit &amp; save report
+          Save quick audit report
         </button>
       </div>
     </section>
