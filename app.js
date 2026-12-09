@@ -3110,7 +3110,7 @@ function bindEvents() {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   const start = () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' })
+    navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
       .then(() => navigator.serviceWorker.ready)
       .then(() => {
         state.env.swReady = true;

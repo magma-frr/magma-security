@@ -2,7 +2,7 @@
    Bump CACHE_VERSION whenever app files change. */
 'use strict';
 
-const CACHE_VERSION = 'magma-1.0.1';
+const CACHE_VERSION = 'magma-1.0.2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -20,7 +20,7 @@ const CORE_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) => cache.addAll(CORE_ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
