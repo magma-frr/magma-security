@@ -2,7 +2,7 @@
    Bump CACHE_VERSION whenever app files change. */
 'use strict';
 
-const CACHE_VERSION = 'magma-1.0.5';
+const CACHE_VERSION = 'magma-1.0.6';
 const CORE_ASSETS = [
   './',
   './index.html',

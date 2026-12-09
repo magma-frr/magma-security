@@ -119,11 +119,27 @@ function makeReport({ kind, title, filesChecked = 0, findings = [], duration = 0
   };
 }
 function threatCount(report) {
+  if (report.kind === 'checkup') return 0;
   return (report.findings || []).filter((f) => severityRank(f.severity) >= 2).length;
 }
 function safetyScore(report) { return clamp(100 - (Number(report.riskScore) || 0), 0, 100); }
+function checkupMeta(report) {
+  if (!report || report.kind !== 'checkup') return null;
+  const findings = report.findings || [];
+  const done = Number.isFinite(report.checkupDone)
+    ? report.checkupDone
+    : findings.filter((f) => /^Confirmed:/.test(f.title || '')).length;
+  const total = Number.isFinite(report.checkupTotal)
+    ? report.checkupTotal
+    : findings.filter((f) => /^(Confirmed:|Not confirmed:|Priority open:)/.test(f.title || '')).length;
+  return { done, total, score: safetyScore(report) };
+}
 function reportHeadline(report) {
   if (report.cancelled) return 'Scan cancelled';
+  if (report.kind === 'checkup') {
+    const info = checkupMeta(report);
+    return `${info.done}/${info.total} checks confirmed`;
+  }
   const count = threatCount(report);
   if (count === 0) return (report.findings || []).length ? 'No serious issues' : 'Nothing to report';
   return count === 1 ? '1 issue found' : count + ' issues found';
@@ -996,8 +1012,14 @@ function reportMarkdown(report) {
   lines.push('');
   lines.push(`**Report:** ${report.title}  `);
   lines.push(`**Date:** ${fmtDate(report.date, true)}  `);
-  lines.push(`**Safety score:** ${safetyScore(report)}/100  `);
-  lines.push(`**Findings:** ${(report.findings || []).length}  `);
+  const checkup = checkupMeta(report);
+  if (checkup) {
+    lines.push(`**Checkup score:** ${checkup.score}/100  `);
+    lines.push(`**Confirmed:** ${checkup.done} of ${checkup.total}  `);
+  } else {
+    lines.push(`**Safety score:** ${safetyScore(report)}/100  `);
+    lines.push(`**Findings:** ${(report.findings || []).length}  `);
+  }
   if (report.kind === 'files') lines.push(`**Files checked:** ${report.filesChecked}  `);
   if (report.duration > 0) lines.push(`**Duration:** ${fmtDuration(report.duration)}  `);
   if (report.cancelled) lines.push('**Status:** Cancelled early  ');
@@ -1198,13 +1220,19 @@ function openReportSheet(report) {
   if (!report) return;
   state.sheetReport = report;
   const meta = kindMeta(report.kind);
-  const tone = toneOfReport(report);
-  const chips = [
-    `<span>${esc(meta.label)}</span>`,
-    `<span>${(report.findings || []).length} finding${(report.findings || []).length === 1 ? '' : 's'}</span>`,
-  ];
-  if (report.kind === 'files') chips.push(`<span>${report.filesChecked} file${report.filesChecked === 1 ? '' : 's'} checked</span>`);
-  if (report.kind === 'checkup') chips.push('<span>Guided checkup</span>');
+  const checkup = checkupMeta(report);
+  const chips = checkup
+    ? [
+        `<span>${esc(meta.label)}</span>`,
+        `<span>${checkup.done}/${checkup.total} confirmed</span>`,
+        `<span>${checkup.score}/100 score</span>`,
+      ]
+    : [
+        `<span>${esc(meta.label)}</span>`,
+        `<span>${(report.findings || []).length} finding${(report.findings || []).length === 1 ? '' : 's'}</span>`,
+      ];
+  if (!checkup && report.kind === 'files') chips.push(`<span>${report.filesChecked} file${report.filesChecked === 1 ? '' : 's'} checked</span>`);
+  if (checkup) chips.push('<span>Guided checkup</span>');
   if (report.duration) chips.push(`<span>${fmtDuration(report.duration)}</span>`);
   if (report.cancelled) chips.push('<span>Cancelled early</span>');
   openSheet(`<div class="sheet-head">
@@ -1216,10 +1244,10 @@ function openReportSheet(report) {
       ${sheetCloseButton()}
     </div>
     <div class="result-main">
-      ${ringHTML(safetyScore(report), 102, 'Safety')}
+      ${ringHTML(safetyScore(report), 102, checkup ? 'Checkup' : 'Safety')}
       <div class="result-copy">
         <h3>${esc(reportHeadline(report))}</h3>
-        <span class="result-host">${esc(meta.label)} · ${threatCount(report)} serious</span>
+        <span class="result-host">${esc(meta.label)} · ${checkup ? 'guided, not a scan' : threatCount(report) + ' serious'}</span>
         <span class="saved-chip${report.savedToHistory === false ? ' off' : ''}">${report.savedToHistory === false ? 'Not saved · auto-save is off' : 'Stored locally on this device'}</span>
       </div>
     </div>
@@ -2266,13 +2294,15 @@ function renderCheckupSheet() {
 
 function buildCheckupReport() {
   const auto = computeDeviceChecks();
+  const items = checkupItems();
+  const confirmed = items.filter((item) => state.hardening[item.key]).length;
   const findings = auto.map((check) => ({
     title: check.title,
     detail: check.detail,
     severity: check.state === 'pass' ? 'safe' : check.state === 'fail' ? 'warning' : 'info',
     category: 'Browser',
   }));
-  checkupItems().forEach((item) => {
+  items.forEach((item) => {
     const done = !!state.hardening[item.key];
     const group = checkupGroupOf(item.key);
     findings.push({
@@ -2289,7 +2319,11 @@ function buildCheckupReport() {
     category: 'Limits',
   });
   const score = checkupScore();
-  return makeReport({ kind: 'checkup', title: 'Phone checkup', findings, riskScore: 100 - score, duration: 0 });
+  const report = makeReport({ kind: 'checkup', title: 'Phone checkup', findings, riskScore: 100 - score, duration: 0 });
+  report.checkupDone = confirmed;
+  report.checkupTotal = items.length;
+  report.checkupScore = score;
+  return report;
 }
 
 function saveCheckupReport() {
