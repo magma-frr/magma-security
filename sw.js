@@ -2,7 +2,7 @@
    Bump CACHE_VERSION whenever app files change. */
 'use strict';
 
-const CACHE_VERSION = 'magma-1.0.2';
+const CACHE_VERSION = 'magma-1.0.3';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -51,8 +51,9 @@ self.addEventListener('fetch', (event) => {
           if (response && response.ok) {
             const copy = response.clone();
             caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
+            return response;
           }
-          return response;
+          return caches.match('./index.html').then((cached) => cached || response);
         })
         .catch(() => caches.match('./index.html'))
     );
