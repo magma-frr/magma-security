@@ -1503,13 +1503,17 @@ function renderLinkResult(result) {
   const tone = verdictOf(result.findings);
   const label = tone === 'danger' ? 'Danger' : tone === 'warning' ? 'Caution' : 'Clean';
   const safety = clamp(100 - result.riskScore, 0, 100);
+  const showRing = !!result.host || tone !== 'safe';
+  const mark = showRing
+    ? ringHTML(safety, 96, 'Safety')
+    : `<span class="shield-orb">${icon('search')}</span>`;
   els.linkResult.innerHTML = `<div class="result-card${tone === 'danger' ? ' result-danger' : tone === 'warning' ? ' result-warning' : ''}">
     <div class="result-top">
       <span class="eyebrow">${icon('link', 'tiny')} LINK CHECK</span>
       ${pillHTML(tone, label)}
     </div>
     <div class="result-main">
-      ${ringHTML(safety, 96, 'Safety')}
+      ${mark}
       <div class="result-copy">
         <h3>${esc(linkHeadline(result))}</h3>
         <span class="result-host">${esc(result.host || 'No host detected')}</span>
